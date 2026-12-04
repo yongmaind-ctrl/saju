@@ -1,6 +1,6 @@
 // 오프라인 실행용 서비스 워커. 아이콘 등을 바꾸면 VERSION을 올린다.
 const PREFIX = 'saju-app-';
-const VERSION = PREFIX + 'v2';
+const VERSION = PREFIX + 'v4';
 const SHELL = [
   './', 'privacy.html', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png',

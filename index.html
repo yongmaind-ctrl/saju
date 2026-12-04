@@ -94,6 +94,11 @@ table{border-collapse:collapse;width:100%}
 .toolbar button:disabled{opacity:.6;cursor:wait}
 /* 궁합 */
 .gh-form h2{margin-top:0}
+.mode{display:flex;gap:8px;margin:0 0 14px}
+.mode button{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;background:transparent;color:var(--accent);border:1px solid var(--accent);padding:10px 8px;font-size:1.05rem;font-weight:700}
+.mode button small{font-size:.75rem;font-weight:400;opacity:.85}
+.mode button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+.gh-part{border-top:1px dashed var(--line);margin-top:16px;padding-top:12px}
 .gh-track{background:var(--soft);border-radius:8px;height:14px;overflow:hidden;margin:4px 0 10px}
 .gh-track span{display:block;height:100%;background:var(--accent)}
 .gh-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:12px 0}
@@ -133,7 +138,7 @@ table{border-collapse:collapse;width:100%}
  html,body{background:#fff}
  body{font-size:10.5pt;line-height:1.55}
  main{max-width:none;padding:0}
- form,.toolbar,.savebar,.no-export{display:none}
+ form,.toolbar,.savebar,.no-export,.mode{display:none}
  .card{break-inside:auto;margin:6px 0;padding:10px 12px;border-color:#d9cdb8}
  h2,h3,.lead{break-after:avoid}
  tr,li,p,.stage,.du,.bar,.role,.checks li{break-inside:avoid}
@@ -157,7 +162,13 @@ table{border-collapse:collapse;width:100%}
     <p>자평진전(격국)·적천수(억부)·궁통보감(조후)을 바탕으로, 24절기 절입 시각과 한국 음력을 천문 계산으로 직접 산출합니다. (1900~2100년)</p>
   </header>
 
+  <nav class="mode" aria-label="풀이 종류">
+    <button type="button" id="modeSaju" aria-pressed="true">사주 풀이<small>내 사주 원국·운세</small></button>
+    <button type="button" id="modeGh" aria-pressed="false">궁합 감정<small>나와 상대가 잘 맞는지</small></button>
+  </nav>
+
   <form id="f" class="card" novalidate>
+    <h2 id="meTitle" hidden>내 정보</h2>
     <div class="row">
       <div class="seg" role="radiogroup" aria-label="달력">
         <label><input type="radio" name="cal" value="solar" checked> 양력</label>
@@ -179,7 +190,7 @@ table{border-collapse:collapse;width:100%}
     </div>
     <div class="row">
       <label class="chk"><input type="checkbox" id="unknown"> 태어난 시간 모름</label>
-      <label>상담 목적
+      <label id="purposeWrap">상담 목적
         <select id="purpose"><option>종합</option><option>재물</option><option>직업</option><option>건강</option><option>관계</option><option value="연애결혼">연애·결혼</option></select>
       </label>
     </div>
@@ -216,8 +227,9 @@ table{border-collapse:collapse;width:100%}
         <label class="chk"><input type="checkbox" id="eot"> 균시차 적용(진태양시)</label>
       </div>
     </details>
+    <div id="ghFields" class="gh-part" hidden></div>
     <p class="err" id="err" role="alert"></p>
-    <button type="submit">사주 풀이하기</button>
+    <button type="submit" id="submitBtn">사주 풀이하기</button>
   </form>
 
   <div id="out" aria-live="polite"></div>
@@ -2079,10 +2091,11 @@ table{border-collapse:collapse;width:100%}
     too_large: '파일이 너무 커서 저장하지 못했습니다.',
   };
 
-  function baseName(chart, name) {
+  const DEFAULT_PREFIX = '사주풀이';
+  function baseName(chart, name, prefix) {
     const s = chart.solar;
     const safe = String(name || '').trim().replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 20);
-    return `사주풀이_${s.y}-${String(s.m).padStart(2, '0')}-${String(s.d).padStart(2, '0')}${safe ? '_' + safe : ''}`;
+    return `${prefix || DEFAULT_PREFIX}_${s.y}-${String(s.m).padStart(2, '0')}-${String(s.d).padStart(2, '0')}${safe ? '_' + safe : ''}`;
   }
 
   /**
@@ -2121,20 +2134,20 @@ table{border-collapse:collapse;width:100%}
   }
 
   // ---------- HTML 파일(대안) ----------
-  function buildStandalone(out, chart) {
+  function buildStandalone(out, chart, prefix) {
     const css = document.querySelector('style').textContent;
     const s = chart.solar;
     const savedAt = new Date().toLocaleString('ko-KR');
     const extra = '.savebar{display:flex;justify-content:flex-end;margin:8px 0}.savebar button{font:inherit;background:var(--accent);color:var(--accent-ink);border:0;border-radius:10px;padding:10px 18px;cursor:pointer}@media print{.savebar{display:none}}';
     return '<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-      + `<title>사주풀이 ${s.y}-${s.m}-${s.d}</title><style>${css}\n${extra}</style></head><body><main>`
+      + `<title>${prefix || DEFAULT_PREFIX} ${s.y}-${s.m}-${s.d}</title><style>${css}\n${extra}</style></head><body><main>`
       + `<header><h1>정통 사주명리 풀이</h1><p>저장 시각 ${global.SajuReport.esc(savedAt)}</p></header>`
       + '<div class="savebar"><button type="button" onclick="window.print()">인쇄 · PDF로 저장</button></div>'
       + reportClone(out).innerHTML + '</main></body></html>';
   }
 
-  async function saveHtml(out, chart, name) {
-    return saveFile(baseName(chart, name) + '.html', buildStandalone(out, chart), 'text/html');
+  async function saveHtml(out, chart, name, prefix) {
+    return saveFile(baseName(chart, name, prefix) + '.html', buildStandalone(out, chart, prefix), 'text/html');
   }
 
   // ---------- PDF ----------
@@ -2238,18 +2251,18 @@ table{border-collapse:collapse;width:100%}
   }
 
   /** PDF로 저장. 실패하면 HTML 파일 저장으로 대신한다. setMsg(문자열)로 진행 상황을 알린다. */
-  async function savePdf(out, chart, name, setMsg, msgEl) {
+  async function savePdf(out, chart, name, setMsg, msgEl, prefix) {
     let blob;
     try {
       setMsg('PDF 만드는 중…');
       blob = await buildPdf(out, (i, n) => setMsg(`PDF 만드는 중… (${i}/${n})`));
     } catch (e) {
       setMsg(`${e instanceof Error ? e.message : 'PDF를 만들지 못했습니다.'} 대신 HTML 파일로 저장합니다.`);
-      const r = await saveHtml(out, chart, name);
+      const r = await saveHtml(out, chart, name, prefix);
       if (!r.ok) setMsg(r.msg);
       return;
     }
-    const filename = baseName(chart, name) + '.pdf';
+    const filename = baseName(chart, name, prefix) + '.pdf';
     const r = await saveFile(filename, blob, 'application/pdf');
     if (r.manual && msgEl) { showManualLinks(msgEl, blob, filename); return; }
     if (r.blocked && msgEl) { await explainBlocked(msgEl); return; }
@@ -2345,12 +2358,10 @@ table{border-collapse:collapse;width:100%}
   $('city').addEventListener('change', () => { $('lonWrap').hidden = $('city').value !== 'custom'; });
 
   const relOptions = () => Object.entries(SajuGunghap.RELATIONS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
-  /** 궁합 상대 입력 폼. 상대 성별은 내 성별의 반대로 미리 골라 둔다 */
-  function partnerFormHtml(myGender) {
-    const g = (v) => (v !== myGender ? ' checked' : '');
-    return `<form id="gf" class="card gh-form" novalidate>
-      <h2>궁합 보기</h2>
-      <p class="note">상대의 생년월일시를 넣으면 사주상 잘 맞는 점과 부딪히기 쉬운 점을 알려 드립니다. 배우자·연인뿐 아니라 친구, 동료, 사업 파트너, 가족도 볼 수 있습니다. 출생지·시간 보정 설정은 위에 넣은 내 정보와 같게 적용합니다.</p>
+  /** 궁합 상대 입력칸(첫 화면 폼 안). 상대 성별은 내 성별의 반대로 미리 골라 둔다 */
+  function partnerFieldsHtml() {
+    return `<h2>상대 정보</h2>
+      <p class="note">상대의 생년월일시를 넣으면 사주상 잘 맞는 점과 부딪히기 쉬운 점을 알려 드립니다. 배우자·연인뿐 아니라 친구, 동료, 사업 파트너, 가족도 볼 수 있습니다. 출생지·시간 보정 설정은 내 정보와 같게 적용합니다.</p>
       <div class="row">
         <label>관계 <select id="grel">${relOptions()}</select></label>
         <label>상대 이름(선택) <input id="gname" maxlength="20" placeholder="표시용"></label>
@@ -2362,8 +2373,8 @@ table{border-collapse:collapse;width:100%}
         </div>
         <label class="chk" id="gleapWrap" hidden><input type="checkbox" id="gleap"> 윤달</label>
         <div class="seg" role="radiogroup" aria-label="상대 성별">
-          <label><input type="radio" name="ggender" value="M"${g('M')}> 남</label>
-          <label><input type="radio" name="ggender" value="F"${g('F')}> 여</label>
+          <label><input type="radio" name="ggender" value="M"> 남</label>
+          <label><input type="radio" name="ggender" value="F" checked> 여</label>
         </div>
       </div>
       <div class="grid">
@@ -2373,32 +2384,77 @@ table{border-collapse:collapse;width:100%}
         <label>시 <select id="gh"></select></label>
         <label>분 <select id="gmi"></select></label>
       </div>
-      <div class="row"><label class="chk"><input type="checkbox" id="gunknown"> 태어난 시간 모름</label></div>
-      <p class="err" id="gerr" role="alert"></p>
-      <button type="submit">궁합 보기</button>
-    </form>`;
+      <div class="row"><label class="chk"><input type="checkbox" id="gunknown"> 태어난 시간 모름</label></div>`;
+  }
+  $('ghFields').innerHTML = partnerFieldsHtml();
+  setupBirthFields(PARTNER);
+
+  // 상대 성별은 사용자가 직접 고르기 전까지 내 성별의 반대로 맞춘다
+  let partnerGenderTouched = false;
+  document.querySelectorAll('input[name=ggender]').forEach((r) => r.addEventListener('change', () => { partnerGenderTouched = true; }));
+  document.querySelectorAll('input[name=gender]').forEach((r) => r.addEventListener('change', () => {
+    if (partnerGenderTouched) return;
+    const other = checked('gender') === 'M' ? 'F' : 'M';
+    document.querySelector(`input[name=ggender][value=${other}]`).checked = true;
+  }));
+
+  // ---------- 첫 화면: 사주 풀이 / 궁합 감정 선택 ----------
+  const MODES = {
+    saju: { btn: 'modeSaju', submit: '사주 풀이하기' },
+    gunghap: { btn: 'modeGh', submit: '궁합 감정하기' },
+  };
+  let mode = 'saju';
+  function setMode(next) {
+    if (next === mode) return;
+    mode = next;
+    const isGh = mode === 'gunghap';
+    Object.entries(MODES).forEach(([k, v]) => $(v.btn).setAttribute('aria-pressed', String(k === mode)));
+    $('meTitle').hidden = !isGh;
+    $('ghFields').hidden = !isGh;
+    $('purposeWrap').hidden = isGh;
+    $('submitBtn').textContent = MODES[mode].submit;
+    $('err').textContent = '';
+    $('out').innerHTML = '';
+  }
+  $('modeSaju').addEventListener('click', () => setMode('saju'));
+  $('modeGh').addEventListener('click', () => setMode('gunghap'));
+
+  /** 저장 도구 막대 + 본문을 결과 영역에 그리고 저장 버튼을 연결한다 */
+  function renderOut(bodyHtml, chart, fileName, filePrefix, extraBtn) {
+    const printBtn = !SajuExport.canPrint() ? '' : '<button type="button" class="ghost" id="print">인쇄</button>';
+    $('out').innerHTML = `<div class="toolbar"><span id="saveMsg" class="note" role="status"></span><button type="button" id="pdfBtn">PDF로 저장</button><button type="button" class="ghost" id="htmlBtn">HTML 파일 저장</button>${printBtn}${extraBtn || ''}</div>` + bodyHtml;
+    const setMsg = (t) => { $('saveMsg').textContent = t; };
+    $('pdfBtn').addEventListener('click', async () => {
+      const btn = $('pdfBtn');
+      btn.disabled = true;
+      try { await SajuExport.savePdf($('out'), chart, fileName, setMsg, $('saveMsg'), filePrefix); } finally { btn.disabled = false; }
+    });
+    $('htmlBtn').addEventListener('click', async () => {
+      const r = await SajuExport.saveHtml($('out'), chart, fileName, filePrefix);
+      setMsg(r.ok ? 'HTML 파일을 저장했습니다. 파일을 열어 「인쇄 · PDF로 저장」을 누르세요.' : r.msg);
+    });
+    if ($('print')) $('print').addEventListener('click', () => window.print());
   }
 
-  /** 결과 화면에 궁합 폼을 붙이고, 내 명식(chart)과 같은 보정 설정으로 상대 명식을 계산한다 */
-  function setupGunghap(chart, settings, myName) {
-    $('ghPanel').innerHTML = partnerFormHtml(chart.gender);
-    setupBirthFields(PARTNER);
+  function showSaju(chart, myName) {
+    const html = SajuReport.build(chart, { name: myName, purpose: $('purpose').value });
+    renderOut(html, chart, myName, '사주풀이', '<button type="button" id="ghBtn">이 사주로 궁합 보기</button>');
     $('ghBtn').addEventListener('click', () => {
-      const panel = $('ghPanel');
-      panel.hidden = !panel.hidden;
-      if (!panel.hidden) { panel.scrollIntoView({ behavior: 'smooth', block: 'start' }); $('gy').focus({ preventScroll: true }); }
+      setMode('gunghap');
+      $('ghFields').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      $('gy').focus({ preventScroll: true });
     });
-    $('gf').addEventListener('submit', (ev) => {
-      ev.preventDefault();
-      $('gerr').textContent = '';
-      try {
-        const partner = SajuEngine.computeChart({ ...settings, ...readBirth(PARTNER) });
-        $('ghOut').innerHTML = SajuGunghap.build(chart, partner, { nameA: myName, nameB: $('gname').value.trim(), relation: $('grel').value });
-        $('ghOut').scrollIntoView({ behavior: 'smooth', block: 'start' });
-      } catch (e) {
-        $('gerr').textContent = errText(e);
-      }
-    });
+    const row = document.querySelector('.du-row'), cur = row && row.querySelector('.du.cur');
+    if (cur) row.scrollLeft = cur.offsetLeft - row.offsetLeft - (row.clientWidth - cur.offsetWidth) / 2;
+  }
+
+  function showGunghap(chart, settings, myName) {
+    let partnerBirth;
+    try { partnerBirth = readBirth(PARTNER); } catch (e) { throw new Error('상대 정보: ' + errText(e)); }
+    const partner = SajuEngine.computeChart({ ...settings, ...partnerBirth });
+    const partnerName = $('gname').value.trim();
+    const html = SajuGunghap.build(chart, partner, { nameA: myName, nameB: partnerName, relation: $('grel').value });
+    renderOut(html, chart, [myName, partnerName].filter(Boolean).join('_'), '궁합');
   }
 
   $('f').addEventListener('submit', (ev) => {
@@ -2408,26 +2464,12 @@ table{border-collapse:collapse;width:100%}
     if (!Number.isFinite(lon) || lon < -180 || lon > 180) { $('err').textContent = '경도는 -180~180 사이 숫자여야 합니다.'; return; }
     const settings = { longitude: lon, corr: $('corr').value, zi: $('zi').value, dst: $('dst').checked, eot: $('eot').checked };
     try {
-      const chart = SajuEngine.computeChart({ ...settings, ...readBirth(ME) });
-      const html = SajuReport.build(chart, { name: $('name').value.trim(), purpose: $('purpose').value });
-      const printBtn = !SajuExport.canPrint() ? '' : '<button type="button" class="ghost" id="print">인쇄</button>';
-      $('out').innerHTML = `<div class="toolbar"><span id="saveMsg" class="note" role="status"></span><button type="button" id="pdfBtn">PDF로 저장</button><button type="button" class="ghost" id="htmlBtn">HTML 파일 저장</button>${printBtn}<button type="button" class="ghost" id="ghBtn">궁합 보기</button></div>`
-        + '<div id="ghPanel" class="no-export" hidden></div><div id="ghOut"></div>' + html;
-      setupGunghap(chart, settings, $('name').value.trim());
-      const setMsg = (t) => { $('saveMsg').textContent = t; };
-      const personName = $('name').value;
-      $('pdfBtn').addEventListener('click', async () => {
-        const btn = $('pdfBtn');
-        btn.disabled = true;
-        try { await SajuExport.savePdf($('out'), chart, personName, setMsg, $('saveMsg')); } finally { btn.disabled = false; }
-      });
-      $('htmlBtn').addEventListener('click', async () => {
-        const r = await SajuExport.saveHtml($('out'), chart, personName);
-        setMsg(r.ok ? 'HTML 파일을 저장했습니다. 파일을 열어 「인쇄 · PDF로 저장」을 누르세요.' : r.msg);
-      });
-      if ($('print')) $('print').addEventListener('click', () => window.print());
-      const row = document.querySelector('.du-row'), cur = row && row.querySelector('.du.cur');
-      if (cur) row.scrollLeft = cur.offsetLeft - row.offsetLeft - (row.clientWidth - cur.offsetWidth) / 2;
+      let myBirth;
+      try { myBirth = readBirth(ME); } catch (e) { throw new Error((mode === 'gunghap' ? '내 정보: ' : '') + errText(e)); }
+      const chart = SajuEngine.computeChart({ ...settings, ...myBirth });
+      const myName = $('name').value.trim();
+      if (mode === 'gunghap') showGunghap(chart, settings, myName);
+      else showSaju(chart, myName);
       $('out').scrollIntoView({ behavior: 'smooth' });
     } catch (e) {
       $('err').textContent = errText(e);
