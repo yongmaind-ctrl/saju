@@ -92,6 +92,19 @@ table{border-collapse:collapse;width:100%}
 .toolbar .note a{color:var(--accent);font-weight:700}
 .toolbar button{font-size:.9rem;padding:8px 14px}
 .toolbar button:disabled{opacity:.6;cursor:wait}
+/* 궁합 */
+.gh-form h2{margin-top:0}
+.gh-track{background:var(--soft);border-radius:8px;height:14px;overflow:hidden;margin:4px 0 10px}
+.gh-track span{display:block;height:100%;background:var(--accent)}
+.gh-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:12px 0}
+.gh-person{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg)}
+.gh-person .who{margin:0 0 6px}
+.gh-person .small{margin:6px 0 0}
+.gh-mini{min-width:0}
+.gh-mini .big td{font-size:1.6rem;line-height:1.2}
+.gh-items li{margin:8px 0}
+.gh-pts{font-weight:700}
+.gh-pts.good{color:var(--good)}.gh-pts.bad{color:var(--bad)}
 /* PDF로 저장: 화면 밖에 A4 폭 사본을 인쇄용 모양으로 그린다(인쇄 CSS와 같은 규칙) */
 .pdf-mode{--bg:#fff;--card:#fff;--ink:#2a231e;--muted:#6b6056;--line:#d9cdb8;--accent:#8a3324;--accent-ink:#fff;
  --e0:#2e7d4f;--e1:#c0392b;--e2:#a8741f;--e3:#5f6b70;--e4:#1f4e79;--good:#2e7d4f;--bad:#b03a2e;--soft:#f3ece0;
@@ -120,7 +133,7 @@ table{border-collapse:collapse;width:100%}
  html,body{background:#fff}
  body{font-size:10.5pt;line-height:1.55}
  main{max-width:none;padding:0}
- form,.toolbar,.savebar{display:none}
+ form,.toolbar,.savebar,.no-export{display:none}
  .card{break-inside:auto;margin:6px 0;padding:10px 12px;border-color:#d9cdb8}
  h2,h3,.lead{break-after:avoid}
  tr,li,p,.stage,.du,.bar,.role,.checks li{break-inside:avoid}
@@ -1735,6 +1748,306 @@ table{border-collapse:collapse;width:100%}
 })(typeof window !== 'undefined' ? window : globalThis);
 
 </script>
+<script>/* saju-gunghap.js */
+/* 궁합 — 두 사람의 원국을 비교해 잘 맞는 점과 부딪히는 점을 점수와 풀이로 보여 준다 (이름은 모두 escape) */
+(function (global) {
+  'use strict';
+  const E = global.SajuEngine, A = global.SajuAnalysis, R = global.SajuReport, T = global.SajuText;
+  const { STEMS, BRANCHES, EL_KO, EL_HJ, STEM_EL, BR_EL } = E;
+  const esc = R.esc;
+  const josa = (word, a, b) => { const c = word.charCodeAt(word.length - 1); return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? a : b; };
+  const PARTICLE = { 이: ['이', '가'], 은: ['은', '는'], 을: ['을', '를'], 와: ['과', '와'] };
+  /** 이름 뒤 조사. '나'는 '내가'처럼 바뀌는 형태를 따로 처리한다 */
+  const j = (w, k) => (w === '나' && k === '이' ? '내가' : PARTICLE[k] ? w + josa(w, PARTICLE[k][0], PARTICLE[k][1]) : w + k);
+  const side = (w) => (w === '나' ? '내 쪽' : `${w} 쪽`);
+  /** 문장 속 @, @이, @을 … 를 사람 이름+조사로 바꾼다 */
+  const fillMe = (text, me) => text.replace(/@(이|은|을|와|의|에게)?/g, (m, k) => (k ? j(me, k) : me));
+
+  // 기본점 + 항목 점수(아래 가중치 × SCALE). 무작위 1,500쌍에서 등급이 약 6·21·35·28·10%로 나뉘도록 맞춘 값
+  const BASE_SCORE = 50, SCALE = 1.3, MIN_SCORE = 5, MAX_SCORE = 98;
+  const RELATIONS = { 연인: '연인·배우자', 친구: '친구·지인', 동료: '동료·직장', 사업: '사업 파트너', 가족: '가족' };
+  const ZODIAC = ['쥐', '소', '호랑이', '토끼', '용', '뱀', '말', '양', '원숭이', '닭', '개', '돼지'];
+
+  // ---------- 글자 사이의 관계 ----------
+  const pairIn = (list, a, b) => list.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+  const STEM_CHUNG = [[0, 6], [1, 7], [2, 8], [3, 9]];
+  const STEM_HAP_EL = ['토', '금', '수', '목', '화']; // 甲己·乙庚·丙辛·丁壬·戊癸
+  const YUKHAP = [[0, 1], [2, 11], [3, 10], [4, 9], [5, 8], [6, 7]];
+  const SAMHAP_EL = ['수', '금', '화', '목']; // 지지 % 4 : 申子辰·巳酉丑·寅午戌·亥卯未
+  const WONJIN = [[0, 7], [1, 6], [2, 9], [3, 8], [4, 11], [5, 10]];
+  const HYEONG = [[0, 3], [2, 5], [5, 8], [2, 8], [1, 10], [10, 7], [1, 7]];
+  const JAHYEONG = [4, 6, 9, 11];
+  const HAE = [[0, 7], [1, 6], [2, 5], [3, 4], [8, 11], [9, 10]];
+  const PA = [[0, 9], [1, 4], [2, 11], [3, 6], [5, 8], [7, 10]];
+
+  /** 두 천간의 관계: 합·충·생(from→to)·비화·극(from→to) */
+  function stemRelation(a, b) {
+    if (Math.abs(a - b) === 5) return { type: '합', el: STEM_HAP_EL[Math.min(a, b)] };
+    if (pairIn(STEM_CHUNG, a, b)) return { type: '충' };
+    const ea = STEM_EL[a], eb = STEM_EL[b], d = (eb - ea + 5) % 5;
+    if (d === 0) return { type: '비화' };
+    if (d === 1) return { type: '생', from: 'a' };
+    if (d === 4) return { type: '생', from: 'b' };
+    return { type: '극', from: d === 2 ? 'a' : 'b' };
+  }
+
+  /** 두 지지의 관계 목록(여러 개가 겹칠 수 있음) */
+  function branchRelations(a, b) {
+    if (a === b) return [JAHYEONG.includes(a) ? '자형' : '같음'];
+    const t = [];
+    if (pairIn(YUKHAP, a, b)) t.push('육합');
+    if ((a - b + 12) % 4 === 0) t.push('삼합');
+    if ((a - b + 12) % 12 === 6) t.push('충');
+    if (pairIn(WONJIN, a, b)) t.push('원진');
+    if (pairIn(HYEONG, a, b)) t.push('형');
+    if (pairIn(HAE, a, b)) t.push('해');
+    if (pairIn(PA, a, b)) t.push('파');
+    return t;
+  }
+
+  // ---------- 점수표 ----------
+  const W_STEM = { 합: 12, 충: -8, 생: 6, 비화: 3, 극: -2 };
+  const W_BRANCH = {
+    day: { 육합: 10, 삼합: 7, 같음: 3, 충: -10, 원진: -7, 형: -5, 자형: -3, 해: -4, 파: -2 },
+    year: { 육합: 5, 삼합: 5, 같음: 0, 충: -5, 원진: -4, 형: -2, 자형: -1, 해: -2, 파: -1 },
+    month: { 육합: 3, 삼합: 3, 같음: 0, 충: -3, 원진: -2, 형: -1, 자형: 0, 해: -1, 파: 0 },
+  };
+  const BRANCH_FLOOR = { day: -14, year: -7, month: -4 };
+  const YONG_DIVISOR = 6, YONG_MIN = -6, YONG_MAX = 8, YONG_STEM_BONUS = 3;
+  const LACK_PCT = 10, SUPPLY_PCT = 25, EXCESS_PCT = 30, LACK_BONUS = 2, LACK_CAP = 4, EXCESS_PENALTY = -3, EXCESS_CAP = -6;
+  const SPOUSE_STAR = { M: { 정재: 4, 편재: 2 }, F: { 정관: 4, 편관: 2 } };
+  const GRADES = [[80, '아주 잘 맞음', 'good'], [67, '잘 맞는 편', 'good'], [53, '무난함', ''], [40, '노력이 필요함', 'bad'], [-Infinity, '잘 맞지 않는 편', 'bad']];
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  // ---------- 풀이 문장 ----------
+  const GRADE_TEXT = {
+    '아주 잘 맞음': '타고난 기운이 서로를 살려 주는 조합입니다. 함께할수록 힘이 붙는 인연이니 좋은 흐름을 믿고 관계를 키워 가세요.',
+    '잘 맞는 편': '맞물리는 부분이 부딪히는 부분보다 많은 조합입니다. 아래 주의할 점만 챙기면 편안하고 든든한 관계가 됩니다.',
+    무난함: '크게 끌리지도, 크게 부딪히지도 않는 조합입니다. 관계의 깊이는 서로의 노력과 표현에 따라 달라집니다.',
+    '노력이 필요함': '기질 차이가 분명한 조합입니다. 차이를 인정하고 역할과 거리를 잘 조절하면 서로에게 없는 면을 배우는 관계가 됩니다.',
+    '잘 맞지 않는 편': '사주상 부딪히는 요소가 많은 조합입니다. 너무 가까이 붙어 지내기보다 적당한 거리와 분명한 약속을 두는 편이 서로를 지켜 줍니다.',
+  };
+  const TG_PARTNER = {
+    비견: '@와 결이 비슷한 동료 같은 사람입니다. 말하지 않아도 통하는 부분이 많아 대등하게 지내기 좋지만, 둘 다 자기 방식을 고집하면 양보가 어려워집니다.',
+    겁재: '친구이자 경쟁자 같은 사람입니다. 함께 있으면 승부욕과 추진력이 살아나지만, 돈과 몫을 나누는 일은 처음부터 선을 분명히 해 두는 것이 좋습니다.',
+    식신: '@의 마음을 편하게 열게 하고 챙겨 주고 싶어지게 하는 사람입니다. 함께 먹고 즐기는 평범한 일상 속에서 정이 쌓이는 관계입니다.',
+    상관: '@의 재치와 말솜씨를 끌어내는 사람입니다. 대화가 즐겁고 자극이 되지만, 자기도 모르게 지적이나 잔소리가 늘 수 있으니 말의 온도를 살피세요.',
+    편재: '@이 이끌며 활동 범위를 넓혀 주게 되는 사람입니다. 함께 일을 벌이거나 새로운 경험을 하기 좋고, 현실적인 도움도 주고받기 쉽습니다.',
+    정재: '@이 아끼고 책임지고 싶어지는 사람입니다. 생활과 살림, 일을 함께 차곡차곡 쌓아 가기 좋은 안정형 관계입니다.',
+    편관: '@을 긴장시키고 단련시키는 사람입니다. 함께하면 실력이 늘지만 요구가 압박으로 느껴질 때가 있으니, 쉬어 가는 틈을 만들어 두세요.',
+    정관: '@을 바르게 다잡아 주는 사람입니다. 서로 예의와 신뢰를 지키는 관계가 되기 쉽고, 이 사람 앞에서는 책임감이 커집니다.',
+    편인: '@에게 독특한 생각과 영감을 주는 사람입니다. 깊은 이야기가 잘 통하지만, 관심이 간섭처럼 느껴질 때는 거리를 조절하세요.',
+    정인: '@을 품어 주고 응원해 주는 사람입니다. 함께 있으면 마음이 놓이고 배우는 것이 많지만, 한쪽으로만 기대지 않도록 균형을 잡으세요.',
+  };
+  const BRANCH_TEXT = {
+    day: {
+      육합: '생활 리듬과 속마음이 잘 맞물립니다. 함께 지낼수록 편안해지는 조합으로, 궁합에서 가장 반가운 요소 가운데 하나입니다.',
+      삼합: (el) => `같은 목표를 향해 힘을 모으기 좋은 조합(${el} 기운으로 뭉침)입니다. 함께 무언가를 도모하면 서로의 힘이 커집니다.`,
+      같음: '생활 감각과 취향이 비슷해 함께 지내기 편합니다.',
+      충: '생활 습관과 감정 반응이 정반대로 부딪히기 쉽습니다. 붙어 지낼수록 마찰이 생기니 각자의 시간과 공간을 인정해 주는 것이 해법입니다.',
+      원진: '이유 없이 서운하거나 거슬리는 감정이 쌓이기 쉬운 조합입니다. 오해가 생기면 쌓아 두지 말고 그날 말로 푸세요.',
+      형: '서로를 고치려 들거나 자기 기준을 강요하기 쉬운 관계입니다. 잔소리 대신 함께 정한 규칙으로 풀면 오히려 서로를 단련시킵니다.',
+      자형: '같은 성향끼리 만나 서로의 단점이 거울처럼 보입니다. 내 단점을 상대 탓으로 돌리지 않도록 유의하세요.',
+      해: '작은 섭섭함이 쌓여 신뢰를 깎아 먹기 쉽습니다. 사소한 약속을 잘 지키는 것이 관계를 지켜 줍니다.',
+      파: '계획이 어긋나거나 흐름이 끊기는 일이 생기기 쉽습니다. 중요한 일은 미리 함께 확인하세요.',
+    },
+    year: {
+      육합: '서로에게 호감과 신뢰가 쉽게 생기는 띠 조합입니다.',
+      삼합: '뜻이 잘 통하고 함께 움직이기 좋은 띠 조합입니다.',
+      충: '자라 온 환경이나 가치관의 차이가 큰 띠 조합입니다. 서로의 배경을 이해하려는 노력이 필요합니다.',
+      원진: '까닭 없이 서로 거슬리기 쉬운 띠 조합으로, 전통 궁합에서 특히 조심하는 관계입니다. 감정이 상하면 바로 풀어 주세요.',
+      형: '서로의 방식에 간섭하기 쉬운 띠 조합입니다.',
+      자형: '같은 띠라 닮은 만큼 고집이 부딪힐 수 있습니다.',
+      해: '사소한 일로 마음이 상하기 쉬운 띠 조합입니다.',
+      파: '약속이나 계획이 어긋나기 쉬운 띠 조합입니다.',
+    },
+    month: {
+      육합: '일하는 방식과 사회생활의 가치관이 잘 맞습니다.',
+      삼합: '사회적인 목표와 생활 환경이 잘 어울립니다.',
+      충: '일하는 방식과 생활 환경의 차이가 큽니다. 역할을 나누면 오히려 서로 부족한 부분을 메워 줍니다.',
+      원진: '사회생활에서 서로의 방식이 답답하게 느껴질 수 있습니다.',
+      형: '일 처리 기준이 달라 부딪히기 쉽습니다.',
+      해: '함께 일할 때 손발이 어긋나기 쉽습니다.',
+    },
+  };
+  const AREA_NAME = { day: '일지(속마음·생활)', year: '띠(연지)', month: '월지(사회생활)' };
+  const TIPS = {
+    충: '각자의 시간과 공간을 존중해 주세요. 부딪힐 때는 결론을 하루 미루는 것만으로도 다툼이 줄어듭니다.',
+    원진: '서운한 감정은 그날 바로 말로 푸세요. 쌓아 둔 감정은 사소한 일에서 크게 터지기 쉽습니다.',
+    형: '잔소리 대신 함께 정한 규칙을 만드세요. 지적은 짧게, 칭찬은 구체적으로 하는 것이 좋습니다.',
+    해: '작은 약속(연락·시간·부탁)을 꼼꼼히 지키세요. 신뢰는 사소한 데서 쌓이고 무너집니다.',
+    파: '중요한 계획은 미리 함께 점검하고, 바뀐 내용은 꼭 공유하세요.',
+    극: '한쪽이 늘 주도하고 한쪽이 늘 따르는 구도로 굳지 않도록 결정권을 나누세요.',
+    용신부담: '함께하는 시간과 각자 쉬는 시간의 균형을 잡으세요. 지칠 때 혼자 충전할 틈이 있어야 오래 갑니다.',
+    과다: '두 사람이 같은 쪽으로 치우치기 쉬우니, 중요한 결정은 제3자의 의견도 들어 보세요.',
+  };
+  const RELATION_ADVICE = {
+    연인: '돈·가족·사는 곳처럼 생활의 큰 기준은 가까워진 초기에 미리 맞춰 두세요. 궁합이 좋아도 표현을 줄이면 거리가 생기고, 궁합이 아쉬워도 서로를 아는 노력이 그 차이를 메웁니다.',
+    친구: '부담 없는 거리에서 오래 가는 관계가 좋습니다. 돈거래는 작게 하고, 빌려주고 받은 것은 분명히 기록해 두세요.',
+    동료: '역할과 책임 범위를 처음부터 나누면 갈등이 크게 줄어듭니다. 맡은 일의 경계가 분명할수록 서로의 장점이 잘 보입니다.',
+    사업: '지분·수익 배분·의사 결정 방식을 반드시 문서로 정해 두세요. 궁합이 좋아도 계약은 꼼꼼하게, 숫자는 함께 확인하는 습관이 관계를 지킵니다.',
+    가족: '가족은 고를 수 없는 인연이라, 맞지 않는 부분은 바꾸려 하기보다 거리와 역할로 조절하는 지혜가 필요합니다.',
+  };
+
+  const elName = (e) => `${EL_HJ[e]}(${EL_KO[e]})`;
+  const elWord = (e) => `${EL_KO[e]}(${EL_HJ[e]})`;
+
+  // ---------- 항목 계산 ----------
+  function stemItem(PA, PB, nA, nB) {
+    const a = PA.day.s, b = PB.day.s, r = stemRelation(a, b);
+    const pair = `${STEMS[a]}${STEMS[b]}`;
+    const ea = STEM_EL[a], eb = STEM_EL[b];
+    const giver = r.from === 'a' ? nA : nB, taker = r.from === 'a' ? nB : nA;
+    const text = {
+      합: `두 사람의 본바탕(일간 ${pair})이 서로를 끌어당기는 합(${r.el}) 관계입니다. 처음 만나도 낯설지 않고, 함께 있으면 자연스럽게 서로에게 맞춰 가는 힘이 있습니다.`,
+      충: `두 사람의 일간(${pair})이 정면으로 부딪히는 충 관계입니다. 서로에게 없는 면을 보며 자극을 받지만, 의견이 갈리면 둘 다 쉽게 물러서지 않아 다툼이 길어질 수 있습니다.`,
+      생: `${j(giver, '의')} ${elWord(r.from === 'a' ? ea : eb)}${josa(EL_KO[r.from === 'a' ? ea : eb], '이', '가')} ${j(taker, '의')} ${elWord(r.from === 'a' ? eb : ea)}${josa(EL_KO[r.from === 'a' ? eb : ea], '을', '를')} 살려 주는 상생 관계입니다. ${j(giver, '이')} 베풀고 챙기며 ${j(taker, '은')} 그 덕에 힘을 얻습니다. 주는 쪽이 지치지 않도록 고마움을 자주 표현하세요.`,
+      비화: `두 사람 모두 일간이 ${elWord(ea)} 기운입니다. 생각하는 방식과 속도가 비슷해 편하지만, 같은 약점도 함께 가지고 있다는 점을 기억하세요.`,
+      극: `${j(giver, '의')} ${elWord(r.from === 'a' ? ea : eb)}${josa(EL_KO[r.from === 'a' ? ea : eb], '이', '가')} ${j(taker, '의')} ${elWord(r.from === 'a' ? eb : ea)}${josa(EL_KO[r.from === 'a' ? eb : ea], '을', '를')} 누르는 관계입니다. ${j(giver, '이')} 주도하고 ${j(taker, '이')} 맞추는 구도가 되기 쉽습니다.`,
+    }[r.type];
+    return { area: '일간(본바탕)', pts: W_STEM[r.type], title: `일간 ${pair} — ${r.type === '생' ? '상생' : r.type}`, text, tip: r.type === '충' ? '충' : r.type === '극' ? '극' : null };
+  }
+
+  function branchItems(PA, PB, pos) {
+    const a = PA[pos].b, b = PB[pos].b, types = branchRelations(a, b);
+    const weights = W_BRANCH[pos], texts = BRANCH_TEXT[pos];
+    const usable = types.filter((t) => weights[t] && texts[t]);
+    if (!usable.length) return [];
+    const pts = Math.max(BRANCH_FLOOR[pos], usable.reduce((s, t) => s + weights[t], 0));
+    const el = SAMHAP_EL[a % 4];
+    const label = pos === 'year' ? `${ZODIAC[a]}띠·${ZODIAC[b]}띠 (${BRANCHES[a]}${BRANCHES[b]})` : `${BRANCHES[a]}${BRANCHES[b]}`;
+    const text = usable.map((t) => (typeof texts[t] === 'function' ? texts[t](el) : texts[t])).join(' ');
+    const bad = usable.find((t) => weights[t] < 0);
+    // 두 사람 사이에서는 삼합 세 글자 중 두 글자만 만나므로 '반합'으로 부른다
+    const shown = usable.map((t) => (t === '삼합' ? '반합' : t));
+    return [{ area: AREA_NAME[pos], pts, title: `${AREA_NAME[pos].replace(/\(.*\)/, '')} ${label} — ${shown.join('·')}`, text, tip: bad === '자형' ? '형' : bad || null }];
+  }
+
+  /** b의 사주가 a의 용신·기신을 얼마나 가지고 있는가 */
+  function yongItems(aa, ab, cb, nA, nB) {
+    const roles = aa.yong.roles, pct = ab.strength.percent;
+    // 기신·구신은 용신에서 바로 정해지고(analysis.rolesFor와 같은 규칙), 희신은 겹칠 때 없을 수 있다
+    const yong = aa.yong.final, gi = (yong + 3) % 5, gu = (gi + 4) % 5;
+    const heeKey = Object.keys(roles).find((e) => roles[e] === '희신');
+    const heePct = heeKey === undefined ? 0 : pct[Number(heeKey)];
+    const supply = pct[yong] + heePct * 0.5, burden = pct[gi] + pct[gu] * 0.5;
+    const items = [];
+    const pts = clamp(Math.round((supply - burden) / YONG_DIVISOR), YONG_MIN, YONG_MAX);
+    const info = { yong, gi, yongPct: pct[yong], giPct: pct[gi], pts };
+    if (pts > 0) {
+      items.push({ area: '용신 보완', pts, title: `${nB} → ${nA}: 필요한 기운을 채워 줌`, text: `${j(nB, '의')} 사주에는 ${nA}에게 필요한 용신 ${elName(yong)} 기운이 ${pct[yong].toFixed(0)}% 있고, 부담이 되는 기신 ${elName(gi)}${josa(EL_KO[gi], '은', '는')} ${pct[gi].toFixed(0)}%입니다. 곁에 있으면 ${side(nA)}의 부족한 부분이 채워지고 일이 잘 풀리는 느낌을 받기 쉽습니다.` });
+    } else if (pts < 0) {
+      items.push({ area: '용신 보완', pts, title: `${nB} → ${nA}: 부담이 되는 기운이 많음`, text: `${j(nB, '의')} 사주에는 ${nA}에게 부담이 되는 기신 ${elName(gi)} 기운이 ${pct[gi].toFixed(0)}%인 데 비해, 필요한 용신 ${elName(yong)}${josa(EL_KO[yong], '은', '는')} ${pct[yong].toFixed(0)}%에 그칩니다. 오래 붙어 있으면 ${side(nA)}이 쉽게 지칠 수 있습니다.`, tip: '용신부담' });
+    }
+    const dEl = STEM_EL[cb.pillars.day.s];
+    if (dEl === yong) items.push({ area: '용신 보완', pts: YONG_STEM_BONUS, title: `${nB}의 일간이 ${nA}의 용신`, text: `${j(nB, '의')} 일간(본바탕) 자체가 ${nA}에게 필요한 ${elName(yong)} 기운이라, 존재만으로 힘이 되는 사람입니다.` });
+    return { items, info };
+  }
+
+  function elementItems(aa, ab, nA, nB) {
+    const pa = aa.strength.percent, pb = ab.strength.percent;
+    const items = [];
+    const fill = (pFrom, pTo, giver, taker) => {
+      const els = [0, 1, 2, 3, 4].filter((e) => pTo[e] < LACK_PCT && pFrom[e] >= SUPPLY_PCT);
+      if (!els.length) return;
+      items.push({ area: '오행 보완', pts: Math.min(LACK_CAP, els.length * LACK_BONUS), title: `${giver} → ${taker}: 부족한 오행을 채워 줌`, text: `${taker}에게 부족한 ${els.map(elName).join('·')} 기운을 ${j(giver, '이')} 넉넉히(${els.map((e) => pFrom[e].toFixed(0) + '%').join('·')}) 가지고 있어, 함께 지내면 그 빈자리가 자연스럽게 채워집니다.` });
+    };
+    fill(pb, pa, nB, nA);
+    fill(pa, pb, nA, nB);
+    const both = [0, 1, 2, 3, 4].filter((e) => pa[e] >= EXCESS_PCT && pb[e] >= EXCESS_PCT);
+    if (both.length) {
+      items.push({ area: '오행 보완', pts: Math.max(EXCESS_CAP, both.length * EXCESS_PENALTY), title: `두 사람 모두 ${both.map(elName).join('·')} 과다`, text: `두 사람 모두 ${both.map((e) => `${elName(e)} 기운이 많아(${pa[e].toFixed(0)}%·${pb[e].toFixed(0)}%)`).join(', ')} 같은 방향으로 치우치기 쉽습니다. ${T.EL_EXCESS[both[0]].split('. ')[0]}.`, tip: '과다' });
+    }
+    return items;
+  }
+
+  function spouseItems(ca, cb, aa, ab, nA, nB) {
+    const items = [];
+    const one = (c, an, other, me, you) => {
+      const tg = an.tenGod(other.pillars.day.s);
+      const pts = (SPOUSE_STAR[c.gender] || {})[tg];
+      if (!pts) return;
+      const star = c.gender === 'M' ? '재성' : '관성';
+      items.push({ area: '배우자 별', pts, title: `${j(you, '은')} ${j(me, '의')} ${tg}`, text: `${c.gender === 'M' ? '남자' : '여자'}에게 ${star}은 배우자를 뜻하는 별입니다. ${j(you, '의')} 일간이 ${me}에게 ${tg}에 해당해, 전통 궁합에서 ${tg === '정재' || tg === '정관' ? '특히 반가운' : '인연이 닿기 쉬운'} 조합으로 봅니다.` });
+    };
+    one(ca, aa, cb, nA, nB);
+    one(cb, ab, ca, nB, nA);
+    return items;
+  }
+
+  /**
+   * 두 명식의 궁합 점수와 항목을 계산한다.
+   * @param {object} ca 내 명식(computeChart 결과)
+   * @param {object} cb 상대 명식
+   * @param {string} relation RELATIONS 키
+   * @param {string} nA 내 표시 이름(이미 escape된 문자열)
+   * @param {string} nB 상대 표시 이름(이미 escape된 문자열)
+   */
+  function evaluate(ca, cb, relation, nA, nB) {
+    const aa = A.analyze(ca), ab = A.analyze(cb);
+    const PA = ca.pillars, PB = cb.pillars;
+    const ya = yongItems(aa, ab, cb, nA, nB), yb = yongItems(ab, aa, ca, nB, nA);
+    const raw = [stemItem(PA, PB, nA, nB), ...branchItems(PA, PB, 'day'), ...branchItems(PA, PB, 'year'), ...branchItems(PA, PB, 'month'),
+      ...ya.items, ...yb.items, ...elementItems(aa, ab, nA, nB), ...(relation === '연인' ? spouseItems(ca, cb, aa, ab, nA, nB) : [])];
+    const items = raw.map((x) => ({ ...x, pts: Math.round(x.pts * SCALE) }));
+    const scaled = (info) => ({ ...info, pts: Math.round(info.pts * SCALE) });
+    const score = clamp(Math.round(BASE_SCORE + items.reduce((s, x) => s + x.pts, 0)), MIN_SCORE, MAX_SCORE);
+    const [, grade, tone] = GRADES.find(([min]) => score >= min);
+    return { score, grade, tone, items, aa, ab, yongA: scaled(ya.info), yongB: scaled(yb.info) };
+  }
+
+  // ---------- 화면 ----------
+  const elTag = (el, txt) => `<span class="el el${el}">${txt}</span>`;
+  function miniChart(c, an, label) {
+    const P = c.pillars, order = ['hour', 'day', 'month', 'year'];
+    const head = { hour: '시', day: '일', month: '월', year: '연' };
+    const me = (p) => (p === 'day' ? ' class="me"' : '');
+    const row = (f) => order.map((p) => `<td${me(p)}>${P[p] ? f(P[p]) : '<span class="muted">—</span>'}</td>`).join('');
+    const s = c.solar, y = an.yong;
+    return `<div class="gh-person"><p class="who">${label} <small class="muted">${c.gender === 'M' ? '남' : '여'} · 양력 ${s.y}.${s.m}.${s.d} · ${ZODIAC[P.year.b]}띠</small></p>
+      <table class="pillars gh-mini"><tr>${order.map((p) => `<th${me(p)}>${head[p]}</th>`).join('')}</tr>
+      <tr class="big">${row((x) => elTag(STEM_EL[x.s], STEMS[x.s]))}</tr>
+      <tr class="big">${row((x) => elTag(BR_EL[x.b], BRANCHES[x.b]))}</tr></table>
+      <p class="small">일간 ${elTag(STEM_EL[P.day.s], STEMS[P.day.s])} ${elWord(STEM_EL[P.day.s])} · ${an.strength.level} · 용신 ${elName(y.final)}</p></div>`;
+  }
+
+  const ptsTag = (p) => `<span class="chip gh-pts ${p > 0 ? 'good' : 'bad'}">${p > 0 ? '+' : ''}${p}</span>`;
+  const itemLi = (x) => `<li><b>${x.title}</b> ${ptsTag(x.pts)}<br>${x.text}</li>`;
+
+  function build(ca, cb, opts) {
+    const relation = RELATIONS[opts.relation] ? opts.relation : '연인';
+    const nA = opts.nameA ? `${esc(opts.nameA)} 님` : '나';
+    const nB = opts.nameB ? `${esc(opts.nameB)} 님` : '상대';
+    const r = evaluate(ca, cb, relation, nA, nB);
+    const good = r.items.filter((x) => x.pts > 0).sort((p, q) => q.pts - p.pts);
+    const bad = r.items.filter((x) => x.pts < 0).sort((p, q) => p.pts - q.pts);
+    const tgAB = r.aa.tenGod(cb.pillars.day.s), tgBA = r.ab.tenGod(ca.pillars.day.s);
+    const tips = [...new Set(bad.map((x) => x.tip).filter(Boolean))].map((t) => `<li>${TIPS[t]}</li>`).join('');
+    const yl = (info, me, you) => `<li>${j(me, '의')} 용신 ${elName(info.yong)} — ${j(you, '의')} 사주 속 비중 ${info.yongPct.toFixed(0)}% · 기신 ${elName(info.gi)} 비중 ${info.giPct.toFixed(0)}% → ${info.pts > 0 ? '<span class="good">힘이 됨</span>' : info.pts < 0 ? '<span class="bad">부담이 됨</span>' : '보통'}</li>`;
+    const body = `
+      <p class="lead">${r.score}점 <small>/ 100</small> · <span class="${r.tone}">${r.grade}</span> <small>(${RELATIONS[relation]})</small></p>
+      <div class="gh-track" role="img" aria-label="궁합 점수 ${r.score}점"><span style="width:${r.score}%"></span></div>
+      <p>${GRADE_TEXT[r.grade]}</p>
+      <div class="gh-pair">${miniChart(ca, r.aa, nA)}${miniChart(cb, r.ab, nB)}</div>
+      <h3>서로에게 어떤 사람인가</h3>
+      <p><b>${nA}에게 ${j(nB, '은')} ${tgAB}</b> — ${fillMe(TG_PARTNER[tgAB], nA)}</p>
+      <p><b>${nB}에게 ${j(nA, '은')} ${tgBA}</b> — ${fillMe(TG_PARTNER[tgBA], nB)}</p>
+      <h3 class="good">잘 맞는 점</h3>
+      ${good.length ? `<ul class="plain gh-items">${good.map(itemLi).join('')}</ul>` : '<p>눈에 띄게 끌어당기는 요소는 적은 편입니다. 대신 관계가 서서히 깊어지는 조합이니 함께하는 경험을 꾸준히 쌓아 가세요.</p>'}
+      <h3 class="bad">부딪히기 쉬운 점</h3>
+      ${bad.length ? `<ul class="plain gh-items">${bad.map(itemLi).join('')}</ul>` : '<p>사주상 크게 부딪히는 요소는 보이지 않습니다.</p>'}
+      <h3>서로 채워 주는 기운</h3>
+      <ul class="plain">${yl(r.yongA, nA, nB)}${yl(r.yongB, nB, nA)}</ul>
+      <h3>관계를 잘 지키는 법</h3>
+      <ul class="plain">${tips}<li>${RELATION_ADVICE[relation]}</li></ul>
+      <p class="note">점수 계산: 기본 ${BASE_SCORE}점에 위 항목 점수(일간·일지·띠·월지의 합충형해, 서로의 용신 보완, 오행 보완${relation === '연인' ? ', 배우자 별' : ''})를 더하고 빼며, ${MIN_SCORE}~${MAX_SCORE}점 사이로 맞춥니다. 시주끼리의 관계는 보지 않지만 용신·오행 비중에는 태어난 시간이 들어가므로, 시간을 모르면 정확도가 조금 떨어집니다. 궁합은 두 사람의 타고난 기운이 어떻게 만나는지 보는 참고 자료일 뿐이며, 관계의 좋고 나쁨은 대화와 배려에 따라 얼마든지 달라집니다.</p>`;
+    return `<section class="card gh-result" id="gunghap"><h2>궁합 — ${nA} · ${nB}</h2>${body}</section>`;
+  }
+
+  global.SajuGunghap = { build, evaluate, stemRelation, branchRelations, RELATIONS, BASE_SCORE, MIN_SCORE, MAX_SCORE };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
 <script>/* saju-export.js */
 /* 결과 내보내기 — PDF 직접 만들기(휴대폰 포함), HTML 파일 저장(대안)
  * - 게시된 claude.ai 페이지: 인쇄 창이 막혀 있어 downloads 기능으로 파일을 넘긴다(휴대폰은 공유·저장 메뉴).
@@ -1803,7 +2116,7 @@ table{border-collapse:collapse;width:100%}
   /** 화면 결과에서 저장 도구 막대를 뺀 사본 */
   function reportClone(out) {
     const c = out.cloneNode(true);
-    c.querySelectorAll('.toolbar').forEach((x) => x.remove());
+    c.querySelectorAll('.toolbar, .no-export').forEach((x) => x.remove());
     return c;
   }
 
@@ -1983,52 +2296,124 @@ table{border-collapse:collapse;width:100%}
   const $ = (id) => document.getElementById(id);
 
   const opt = (sel, from, to, fmt) => { sel.innerHTML = ''; for (let i = from; i <= to; i++) sel.add(new Option(fmt(i), i)); };
-  opt($('m'), 1, 12, (i) => i + '월');
-  opt($('h'), 0, 23, (i) => String(i).padStart(2, '0') + '시');
-  opt($('mi'), 0, 59, (i) => String(i).padStart(2, '0') + '분');
-  const cal = () => document.querySelector('input[name=cal]:checked').value;
+  const checked = (name) => document.querySelector(`input[name=${name}]:checked`).value;
+  const YEAR_MIN = 1900, YEAR_MAX = 2100;
 
-  function refreshDays() {
-    const y = parseInt($('y').value, 10), m = parseInt($('m').value, 10);
-    const keep = parseInt($('d').value, 10) || 1;
-    let max = 31;
-    if (y >= 1900 && y <= 2100) {
-      if (cal() === 'solar') max = new Date(Date.UTC(y, m, 0)).getUTCDate();
-      else {
-        try {
-          const mo = SajuEngine.lunarMonthsOfYear(y).find((x) => x.num === m && x.leap === $('leap').checked);
-          max = mo ? mo.end - mo.start : 30;
-        } catch (e) { max = 30; }
+  /** 생년월일시 입력칸(내 정보·궁합 상대 공용)을 채우고, 양력/음력·윤달에 맞춰 날짜 수를 바꾼다 */
+  function setupBirthFields(f) {
+    opt($(f.m), 1, 12, (i) => i + '월');
+    opt($(f.h), 0, 23, (i) => String(i).padStart(2, '0') + '시');
+    opt($(f.mi), 0, 59, (i) => String(i).padStart(2, '0') + '분');
+    const refreshDays = () => {
+      const y = parseInt($(f.y).value, 10), m = parseInt($(f.m).value, 10);
+      const keep = parseInt($(f.d).value, 10) || 1;
+      let max = 31;
+      if (y >= YEAR_MIN && y <= YEAR_MAX) {
+        if (checked(f.cal) === 'solar') max = new Date(Date.UTC(y, m, 0)).getUTCDate();
+        else {
+          try {
+            const mo = SajuEngine.lunarMonthsOfYear(y).find((x) => x.num === m && x.leap === $(f.leap).checked);
+            max = mo ? mo.end - mo.start : 30;
+          } catch (e) { max = 30; }
+        }
       }
-    }
-    opt($('d'), 1, max, (i) => i + '일');
-    $('d').value = Math.min(keep, max);
+      opt($(f.d), 1, max, (i) => i + '일');
+      $(f.d).value = Math.min(keep, max);
+    };
+    document.querySelectorAll(`input[name=${f.cal}]`).forEach((r) => r.addEventListener('change', () => { $(f.leapWrap).hidden = checked(f.cal) !== 'lunar'; refreshDays(); }));
+    [f.y, f.m, f.leap].forEach((id) => $(id).addEventListener('change', refreshDays));
+    $(f.unknown).addEventListener('change', () => { $(f.h).disabled = $(f.mi).disabled = $(f.unknown).checked; });
+    refreshDays();
   }
-  document.querySelectorAll('input[name=cal]').forEach((r) => r.addEventListener('change', () => { $('leapWrap').hidden = cal() !== 'lunar'; refreshDays(); }));
-  ['y', 'm', 'leap'].forEach((id) => $(id).addEventListener('change', refreshDays));
+  /** 입력칸 → computeChart 입력(생년이 범위를 벗어나면 안내 문구로 오류) */
+  function readBirth(f) {
+    const y = parseInt($(f.y).value, 10);
+    if (!Number.isInteger(y) || y < YEAR_MIN || y > YEAR_MAX) { $(f.y).focus(); throw new Error(`생년은 ${YEAR_MIN}~${YEAR_MAX} 사이의 숫자로 입력해 주세요.`); }
+    const calendar = checked(f.cal);
+    return {
+      calendar, leap: calendar === 'lunar' && $(f.leap).checked,
+      y, m: parseInt($(f.m).value, 10), d: parseInt($(f.d).value, 10),
+      hour: parseInt($(f.h).value, 10), minute: parseInt($(f.mi).value, 10), timeUnknown: $(f.unknown).checked,
+      gender: checked(f.gender),
+    };
+  }
+  const errText = (e) => (e instanceof Error ? e.message : '계산 중 알 수 없는 오류가 발생했습니다.');
+
+  const ME = { y: 'y', m: 'm', d: 'd', h: 'h', mi: 'mi', leap: 'leap', leapWrap: 'leapWrap', cal: 'cal', gender: 'gender', unknown: 'unknown' };
+  const PARTNER = { y: 'gy', m: 'gm', d: 'gd', h: 'gh', mi: 'gmi', leap: 'gleap', leapWrap: 'gleapWrap', cal: 'gcal', gender: 'ggender', unknown: 'gunknown' };
+  setupBirthFields(ME);
   $('city').addEventListener('change', () => { $('lonWrap').hidden = $('city').value !== 'custom'; });
-  $('unknown').addEventListener('change', () => { $('h').disabled = $('mi').disabled = $('unknown').checked; });
-  refreshDays();
+
+  const relOptions = () => Object.entries(SajuGunghap.RELATIONS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+  /** 궁합 상대 입력 폼. 상대 성별은 내 성별의 반대로 미리 골라 둔다 */
+  function partnerFormHtml(myGender) {
+    const g = (v) => (v !== myGender ? ' checked' : '');
+    return `<form id="gf" class="card gh-form" novalidate>
+      <h2>궁합 보기</h2>
+      <p class="note">상대의 생년월일시를 넣으면 사주상 잘 맞는 점과 부딪히기 쉬운 점을 알려 드립니다. 배우자·연인뿐 아니라 친구, 동료, 사업 파트너, 가족도 볼 수 있습니다. 출생지·시간 보정 설정은 위에 넣은 내 정보와 같게 적용합니다.</p>
+      <div class="row">
+        <label>관계 <select id="grel">${relOptions()}</select></label>
+        <label>상대 이름(선택) <input id="gname" maxlength="20" placeholder="표시용"></label>
+      </div>
+      <div class="row">
+        <div class="seg" role="radiogroup" aria-label="상대 달력">
+          <label><input type="radio" name="gcal" value="solar" checked> 양력</label>
+          <label><input type="radio" name="gcal" value="lunar"> 음력</label>
+        </div>
+        <label class="chk" id="gleapWrap" hidden><input type="checkbox" id="gleap"> 윤달</label>
+        <div class="seg" role="radiogroup" aria-label="상대 성별">
+          <label><input type="radio" name="ggender" value="M"${g('M')}> 남</label>
+          <label><input type="radio" name="ggender" value="F"${g('F')}> 여</label>
+        </div>
+      </div>
+      <div class="grid">
+        <label>생년 <input id="gy" type="number" min="${YEAR_MIN}" max="${YEAR_MAX}" placeholder="예: 1987" required></label>
+        <label>월 <select id="gm"></select></label>
+        <label>일 <select id="gd"></select></label>
+        <label>시 <select id="gh"></select></label>
+        <label>분 <select id="gmi"></select></label>
+      </div>
+      <div class="row"><label class="chk"><input type="checkbox" id="gunknown"> 태어난 시간 모름</label></div>
+      <p class="err" id="gerr" role="alert"></p>
+      <button type="submit">궁합 보기</button>
+    </form>`;
+  }
+
+  /** 결과 화면에 궁합 폼을 붙이고, 내 명식(chart)과 같은 보정 설정으로 상대 명식을 계산한다 */
+  function setupGunghap(chart, settings, myName) {
+    $('ghPanel').innerHTML = partnerFormHtml(chart.gender);
+    setupBirthFields(PARTNER);
+    $('ghBtn').addEventListener('click', () => {
+      const panel = $('ghPanel');
+      panel.hidden = !panel.hidden;
+      if (!panel.hidden) { panel.scrollIntoView({ behavior: 'smooth', block: 'start' }); $('gy').focus({ preventScroll: true }); }
+    });
+    $('gf').addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      $('gerr').textContent = '';
+      try {
+        const partner = SajuEngine.computeChart({ ...settings, ...readBirth(PARTNER) });
+        $('ghOut').innerHTML = SajuGunghap.build(chart, partner, { nameA: myName, nameB: $('gname').value.trim(), relation: $('grel').value });
+        $('ghOut').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } catch (e) {
+        $('gerr').textContent = errText(e);
+      }
+    });
+  }
 
   $('f').addEventListener('submit', (ev) => {
     ev.preventDefault();
     $('err').textContent = '';
-    const y = parseInt($('y').value, 10);
-    if (!Number.isInteger(y) || y < 1900 || y > 2100) { $('err').textContent = '생년은 1900~2100 사이의 숫자로 입력해 주세요.'; $('y').focus(); return; }
     const lon = $('city').value === 'custom' ? parseFloat($('lon').value) : parseFloat($('city').value);
     if (!Number.isFinite(lon) || lon < -180 || lon > 180) { $('err').textContent = '경도는 -180~180 사이 숫자여야 합니다.'; return; }
-    const input = {
-      calendar: cal(), leap: cal() === 'lunar' && $('leap').checked,
-      y, m: parseInt($('m').value, 10), d: parseInt($('d').value, 10),
-      hour: parseInt($('h').value, 10), minute: parseInt($('mi').value, 10), timeUnknown: $('unknown').checked,
-      gender: document.querySelector('input[name=gender]:checked').value,
-      longitude: lon, corr: $('corr').value, zi: $('zi').value, dst: $('dst').checked, eot: $('eot').checked,
-    };
+    const settings = { longitude: lon, corr: $('corr').value, zi: $('zi').value, dst: $('dst').checked, eot: $('eot').checked };
     try {
-      const chart = SajuEngine.computeChart(input);
+      const chart = SajuEngine.computeChart({ ...settings, ...readBirth(ME) });
       const html = SajuReport.build(chart, { name: $('name').value.trim(), purpose: $('purpose').value });
       const printBtn = !SajuExport.canPrint() ? '' : '<button type="button" class="ghost" id="print">인쇄</button>';
-      $('out').innerHTML = `<div class="toolbar"><span id="saveMsg" class="note" role="status"></span><button type="button" id="pdfBtn">PDF로 저장</button><button type="button" class="ghost" id="htmlBtn">HTML 파일 저장</button>${printBtn}</div>` + html;
+      $('out').innerHTML = `<div class="toolbar"><span id="saveMsg" class="note" role="status"></span><button type="button" id="pdfBtn">PDF로 저장</button><button type="button" class="ghost" id="htmlBtn">HTML 파일 저장</button>${printBtn}<button type="button" class="ghost" id="ghBtn">궁합 보기</button></div>`
+        + '<div id="ghPanel" class="no-export" hidden></div><div id="ghOut"></div>' + html;
+      setupGunghap(chart, settings, $('name').value.trim());
       const setMsg = (t) => { $('saveMsg').textContent = t; };
       const personName = $('name').value;
       $('pdfBtn').addEventListener('click', async () => {
@@ -2045,7 +2430,7 @@ table{border-collapse:collapse;width:100%}
       if (cur) row.scrollLeft = cur.offsetLeft - row.offsetLeft - (row.clientWidth - cur.offsetWidth) / 2;
       $('out').scrollIntoView({ behavior: 'smooth' });
     } catch (e) {
-      $('err').textContent = e instanceof Error ? e.message : '계산 중 알 수 없는 오류가 발생했습니다.';
+      $('err').textContent = errText(e);
     }
   });
 })();
